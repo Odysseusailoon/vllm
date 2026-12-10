@@ -78,10 +78,14 @@ def probe(tmp_path_factory):
     return path, *_save_probe(path, MODEL)
 
 
-def _reference_scores(prompt_ids, output_ids, tap_layers, tensors) -> torch.Tensor:
+def _reference_scores(
+    prompt_ids, output_ids, tap_layers, tensors, model_name=MODEL
+) -> torch.Tensor:
     """Probe scores from Transformers hidden states. `hidden_states[k]` is the
     residual entering layer k, which is what `layer.k.input` taps."""
-    model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16).cuda()
+    model = AutoModelForCausalLM.from_pretrained(
+        model_name, dtype=torch.bfloat16
+    ).cuda()
     ids = torch.tensor([prompt_ids + output_ids[:-1]], device="cuda")
     with torch.inference_mode():
         hidden_states = model(ids, output_hidden_states=True).hidden_states
@@ -181,6 +185,39 @@ def test_scores_match_residual_stream(vllm_runner, probe, llm_kwargs):
             0.5,
             id="mtp",
         ),
+        # The drafter reads its aux hidden states next to the monitor's.
+        pytest.param(
+            "Qwen/Qwen3-1.7B",
+            {
+                "method": "eagle3",
+                "model": "AngelSlim/Qwen3-1.7B_eagle3",
+                "num_speculative_tokens": 3,
+            },
+            0.5,
+            id="eagle3",
+        ),
+        pytest.param(
+            "Qwen/Qwen3-4B",
+            {
+                "method": "dflash",
+                "model": "z-lab/Qwen3-4B-DFlash-b16",
+                "num_speculative_tokens": 3,
+                # More drafts once one request finishes.
+                "num_speculative_tokens_per_batch_size": [[1, 1, 3], [2, 1024, 2]],
+            },
+            0.8,
+            id="dflash_dynamic",
+        ),
+        pytest.param(
+            "Qwen/Qwen3-4B",
+            {
+                "method": "dspark",
+                "model": "deepseek-ai/dspark_qwen3_4b_block7",
+                "num_speculative_tokens": 7,
+            },
+            0.8,
+            id="dspark",
+        ),
     ],
 )
 def test_monitor_leaves_speculative_decoding_unchanged(
@@ -192,11 +229,12 @@ def test_monitor_leaves_speculative_decoding_unchanged(
     gpu_memory_utilization,
 ):
     """With a monitor, the drafter proposes and the target accepts exactly what
-    they would without one."""
+    they would without one, and every request's scores come from the probe's
+    own layers, not the drafter's."""
     # Queue both prompts before the first step, so both runs schedule the same
     # batches.
     monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
-    _save_probe(tmp_path, model)
+    tap_layers, tensors = _save_probe(tmp_path, model)
     params = SamplingParams(temperature=0, max_tokens=16)
     scored_params = SamplingParams(
         temperature=0, max_tokens=16, return_activation_scores=True
@@ -204,7 +242,7 @@ def test_monitor_leaves_speculative_decoding_unchanged(
     runs = []
     for monitor, sampling_params in [
         (None, [params, params]),
-        ({"model": str(tmp_path)}, [scored_params, params]),
+        ({"model": str(tmp_path)}, [scored_params, scored_params]),
     ]:
         with vllm_runner(
             model,
@@ -213,6 +251,8 @@ def test_monitor_leaves_speculative_decoding_unchanged(
             per_request_spec_decode_metrics="summary",
             max_model_len=512,
             gpu_memory_utilization=gpu_memory_utilization,
+            # For the hybrid, multimodal Qwen3.5; the Qwen3 models get vLLM's
+            # defaults.
             block_size=None,
             enable_chunked_prefill=None,
             limit_mm_per_prompt={"image": 0, "video": 0},
@@ -224,9 +264,9 @@ def test_monitor_leaves_speculative_decoding_unchanged(
             enable_flashinfer_autotune=False,
         ) as runner:
             outputs = runner.llm.generate(PROMPTS, sampling_params)
-        runs.append([output.outputs[0] for output in outputs])
+        runs.append(outputs)
 
-    baseline, monitored = runs
+    baseline, monitored = ([output.outputs[0] for output in run] for run in runs)
     for expected, actual in zip(baseline, monitored):
         assert actual.token_ids == expected.token_ids
         assert actual.spec_decode_metrics == expected.spec_decode_metrics
@@ -236,8 +276,19 @@ def test_monitor_leaves_speculative_decoding_unchanged(
         for j, count in enumerate(output.spec_decode_metrics.histogram)
     )
     assert accepted > 0
-    scores = monitored[0].activation_scores
-    assert scores.shape == (len(monitored[0].token_ids), NUM_OUTPUTS)
+    for request in runs[1]:
+        output = request.outputs[0]
+        expected = _reference_scores(
+            list(request.prompt_token_ids),
+            list(output.token_ids),
+            tap_layers,
+            tensors,
+            model_name=model,
+        )
+        # To bf16 precision, as in test_scores_match_residual_stream.
+        torch.testing.assert_close(
+            torch.from_numpy(output.activation_scores), expected, atol=5e-2, rtol=5e-2
+        )
 
 
 def _reset_peak_memory(worker) -> int:

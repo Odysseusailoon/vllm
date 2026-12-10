@@ -301,7 +301,8 @@ class ActivationMonitorConfig:
 
         Raises:
             NotImplementedError: Adaptive verification is enabled, or the
-                speculator reads aux hidden states.
+                speculator reads aux hidden states and is not plain DFlash,
+                DSpark or EAGLE-3.
 
         """
         if spec_config.enable_adaptive_verification:
@@ -310,11 +311,36 @@ class ActivationMonitorConfig:
             raise NotImplementedError(
                 "Activation monitors do not support adaptive verification"
             )
-        if spec_config.uses_aux_hidden_states:
+        # Only plain DFlash, DSpark and EAGLE-3 are validated with a monitor.
+        # Speculators that extend them (such as DFlash2, which also runs with
+        # method "dflash") or custom ones may read the aux hidden states
+        # differently. Imported here because these modules import vllm.config.
+        from vllm.v1.worker.gpu.spec_decode.dflash.config import (
+            DFlashSpeculatorConfig,
+        )
+        from vllm.v1.worker.gpu.spec_decode.dspark.config import (
+            DSparkSpeculatorConfig,
+        )
+        from vllm.v1.worker.gpu.spec_decode.eagle.config import (
+            Eagle3SpeculatorConfig,
+        )
+
+        speculator_config = spec_config.speculator_config
+        if speculator_config.uses_aux_hidden_states and (
+            spec_config.custom_method is not None
+            or type(speculator_config)
+            not in (
+                DFlashSpeculatorConfig,
+                DSparkSpeculatorConfig,
+                Eagle3SpeculatorConfig,
+            )
+        ):
             method = spec_config.custom_method or spec_config.method
             raise NotImplementedError(
-                "Activation monitors cannot share aux hidden states with "
-                f"speculative method {method!r}"
+                "Activation monitors support only DFlash, DSpark and EAGLE-3 "
+                "among speculators that use aux hidden states, not "
+                f"{type(speculator_config).__name__} (speculative method "
+                f"{method!r})"
             )
 
     def compile_factors(self) -> CompileFactors:
