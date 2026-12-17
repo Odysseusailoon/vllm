@@ -309,7 +309,10 @@ class ActivationScores:
 
     def slice_request(self, req_idx: int, num_tokens: int) -> np.ndarray:
         start = int(self.cu_num_logits[req_idx])
-        return self.scores[start : start + num_tokens]
+        end = int(self.cu_num_logits[req_idx + 1])
+        rows = self.scores[start : start + num_tokens]
+        assert start + num_tokens <= end and len(rows) == num_tokens
+        return rows
 
 
 # ModelRunnerOutput is serialized and sent to the scheduler process.

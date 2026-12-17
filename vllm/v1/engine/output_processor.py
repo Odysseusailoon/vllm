@@ -551,6 +551,7 @@ class RequestState:
         if self.activation_score_chunks:
             activation_scores = np.concatenate(self.activation_score_chunks)
             if self.output_kind == RequestOutputKind.CUMULATIVE:
+                activation_scores.flags.writeable = False
                 self.activation_score_chunks = [activation_scores]
             else:
                 self.activation_score_chunks.clear()

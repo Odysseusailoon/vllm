@@ -1108,7 +1108,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     attn_metadata=attn_metadata,
                     slot_mappings=slot_mappings_by_layer,
                     last_hidden_states=spec_hidden_states,
-                    aux_hidden_states=aux_hidden_states,
+                    aux_hidden_states=self.drafter_aux_hidden_states(aux_hidden_states),
                     num_sampled=torch.ones(
                         input_batch.num_reqs, dtype=torch.int32, device=self.device
                     ),
@@ -2384,6 +2384,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             )[: input_batch.num_tokens]
         return None
 
+    def drafter_aux_hidden_states(
+        self, aux_hidden_states: list[torch.Tensor] | None
+    ) -> list[torch.Tensor] | None:
+        if self.activation_monitor is None:
+            return aux_hidden_states
+        return self.activation_monitor.drafter_aux_hidden_states(aux_hidden_states)
+
     @torch.inference_mode()
     @step_eplb_after()
     def sample_tokens(
@@ -2441,11 +2448,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         sampler_output, num_sampled, num_rejected = self.sample(
             hidden_states, input_batch, grammar_output
         )
-        activation_scores = (
-            self.activation_monitor.score(aux_hidden_states, input_batch)
-            if self.activation_monitor is not None and aux_hidden_states is not None
-            else None
-        )
+        activation_scores = None
+        if self.activation_monitor is not None:
+            assert aux_hidden_states is not None
+            activation_scores = self.activation_monitor.score(
+                aux_hidden_states, input_batch
+            )
 
         if self.pp_handler is not None:
             # Broadcast to non-last PP ranks (handles spec decode multi-token).
@@ -2556,7 +2564,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     attn_metadata,
                     slot_mappings_by_layer,
                     spec_hidden_states,
-                    aux_hidden_states,
+                    self.drafter_aux_hidden_states(aux_hidden_states),
                     num_sampled,
                     num_rejected,
                     self.req_states.last_sampled_tokens,
