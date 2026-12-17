@@ -551,18 +551,8 @@ class RequestState:
         if self.activation_score_chunks:
             activation_scores = np.concatenate(self.activation_score_chunks)
             if self.output_kind == RequestOutputKind.CUMULATIVE:
-                # Kept for the next output: publish a view that cannot be
-                # made writable.
-                activation_scores.flags.writeable = False
                 self.activation_score_chunks = [activation_scores]
-                activation_scores = activation_scores.view()
-                # The detokenizer extends these in place; copy them so a kept
-                # output's tokens stay paired with its score rows.
-                token_ids = list(token_ids)
-                if logprobs is not None:
-                    logprobs = logprobs[:]
             else:
-                # A final-only output is made once, when the request finishes.
                 self.activation_score_chunks.clear()
 
         # Concatenate routed experts on finish
@@ -892,11 +882,8 @@ class OutputProcessor:
                     req_state.sampling_mask_chunks.append(
                         engine_core_output.new_sampling_mask
                     )
-                if engine_core_output.new_activation_scores is not None:
-                    # A decoded view would keep the whole received message alive.
-                    req_state.activation_score_chunks.append(
-                        engine_core_output.new_activation_scores.copy()
-                    )
+                if (scores := engine_core_output.new_activation_scores) is not None:
+                    req_state.activation_score_chunks.append(scores.copy())
 
                 # 3) Compute sample and prompt logprobs for request,
                 # if required.

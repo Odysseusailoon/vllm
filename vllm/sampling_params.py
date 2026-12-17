@@ -465,8 +465,7 @@ class SamplingParams(
     still computed. Conflict checking is performed at the engine level."""
 
     return_activation_scores: bool = False
-    """Whether to return activation monitor scores for each generated token.
-    Requires the engine to be started with `activation_monitor_config`."""
+    """Whether to return activation monitor scores for each generated token."""
 
     @staticmethod
     def from_optional(

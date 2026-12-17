@@ -1,9 +1,5 @@
 # Features
 
-## Activation Monitoring
-
-- [Activation monitors](activation_monitors.md)
-
 ## KV Cache Offloading
 
 - [UMBPStoreConnector](umbp_store_connector_usage.md)

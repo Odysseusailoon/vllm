@@ -84,9 +84,6 @@ class CompletionOutput:
         aux_objects: With `AuxOutputConfig.object_key_prefix` set,
             `(key, start, end)`: positions `[start, end)` are the first rows of
             object `key`. Final output only.
-        activation_scores: `[num_tokens, num_outputs]` activation monitor scores
-            aligned with `token_ids`, if requested. Row i scores the position
-            that predicted token i.
 
     """
 
@@ -241,16 +238,12 @@ class RequestOutput:
                             completion.sampling_mask.token_ids.extend(
                                 next_completion.sampling_mask.token_ids
                             )
-                        if next_completion.activation_scores is not None:
+                        if (scores := next_completion.activation_scores) is not None:
+                            prev = completion.activation_scores
                             completion.activation_scores = (
-                                next_completion.activation_scores
-                                if completion.activation_scores is None
-                                else np.concatenate(
-                                    [
-                                        completion.activation_scores,
-                                        next_completion.activation_scores,
-                                    ]
-                                )
+                                scores
+                                if prev is None
+                                else np.concatenate([prev, scores])
                             )
                         if next_completion.spec_decode_metrics is not None:
                             completion.spec_decode_metrics = (

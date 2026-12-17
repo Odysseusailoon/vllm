@@ -2871,25 +2871,9 @@ class Scheduler(SchedulerInterface):
                 request.resumable = False
                 stopped = True
 
-            params = request.sampling_params
-            if new_token_ids and params is not None and params.return_activation_scores:
-                activation_scores = model_runner_output.activation_scores
-                if activation_scores is not None:
-                    new_activation_scores = activation_scores.slice_request(
-                        req_index, len(new_token_ids)
-                    )
-                if new_activation_scores is None:
-                    logger.error(
-                        "Malformed activation scores for request %s. "
-                        "Terminating request.",
-                        req_id,
-                    )
-                    # Never return tokens without their scores.
-                    new_token_ids = []
-                    # No RequestError: that is for requests rejected before they ran.
-                    request.status = RequestStatus.FINISHED_ERROR
-                    request.resumable = False
-                    stopped = True
+            s, p = model_runner_output.activation_scores, request.sampling_params
+            if new_token_ids and s and p and p.return_activation_scores:
+                new_activation_scores = s.slice_request(req_index, len(new_token_ids))
 
             routed_experts = None
             aux_objects = None

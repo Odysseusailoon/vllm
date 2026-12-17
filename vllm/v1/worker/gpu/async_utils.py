@@ -234,11 +234,8 @@ class AsyncOutput(AsyncModelRunnerOutput):
             self.model_runner_output.sampling_masks = (
                 self.sampling_mask_tensors.tolists(self.num_sampled_tokens_np)
             )
-
-        if self.activation_scores_np is not None:
-            self.model_runner_output.activation_scores = ActivationScores(
-                *self.activation_scores_np
-            )
+        if s := self.activation_scores_np:
+            self.model_runner_output.activation_scores = ActivationScores(*s)
 
         if self.num_nans is not None:
             self.model_runner_output.num_nans_in_logits = dict(
