@@ -83,6 +83,7 @@ def validate_beam_search_request(data: dict) -> None:
             parameter="prompt_logprobs",
         )
     if data.get("return_activation_scores"):
+        # Beam search builds outputs step-by-step and does not carry score rows.
         raise VLLMValidationError(
             "`return_activation_scores` is not supported with beam search.",
             parameter="return_activation_scores",

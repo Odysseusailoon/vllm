@@ -2589,14 +2589,20 @@ class VllmConfig:
         self._verify_aux_output_compatibility()
         if am := self.activation_monitor_config:
             mc, sc = self.model_config, self.speculative_config
-            if (
-                not current_platform.is_cuda_alike()
-                or self.parallel_config.pipeline_parallel_size > 1
-                or self.cache_config.kv_sharing_fast_prefill
-                or (sc is not None and sc.enable_adaptive_verification)
-            ):
-                raise NotImplementedError("Unsupported config for activation monitor")
+            if not current_platform.is_cuda_alike():
+                raise NotImplementedError("Activation monitors require CUDA or ROCm")
+            if self.cache_config.kv_sharing_fast_prefill:
+                # Fast prefill skips layers on prompt tokens, breaking tap parity.
+                raise NotImplementedError(
+                    "Activation monitors do not support kv_sharing_fast_prefill"
+                )
+            if sc is not None and sc.enable_adaptive_verification:
+                # Adaptive verification compacts logits without updating cu_num_logits.
+                raise NotImplementedError(
+                    "Activation monitors do not support enable_adaptive_verification"
+                )
             if mc is not None:
+                # Drafter VllmConfigs use draft_model_config; monitors tap the target.
                 am.verify_with_model_config(
                     sc.target_model_config if sc and mc is sc.draft_model_config else mc
                 )

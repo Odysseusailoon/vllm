@@ -11,29 +11,46 @@ from vllm.sampling_params import SamplingParams
 from vllm.v1.worker.gpu.input_batch import InputBatch
 from vllm.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
     resolve_eagle3_aux_layers,
+    verify_supports_aux_hidden_states_over_pp,
 )
+
+
+def set_activation_monitor_aux_layers(
+    model: nn.Module, vllm_config: VllmConfig
+) -> tuple[list[int], list[int] | None]:
+    assert (cfg := vllm_config.activation_monitor_config) is not None
+    if not supports_eagle3(model):
+        raise ValueError(f"{type(model).__name__} does not expose aux states")
+    num_layers = vllm_config.model_config.hf_text_config.num_hidden_layers
+    monitor_layers = tuple(sorted(cfg.spec.tap_layers(num_layers)))
+    drafter: list[int] | None = None
+    spec_cfg = vllm_config.speculative_config
+    if spec_cfg is not None and spec_cfg.uses_aux_hidden_states:
+        drafter = sorted(set(resolve_eagle3_aux_layers(model, spec_cfg)))
+    layers = (
+        monitor_layers
+        if drafter is None
+        else tuple(sorted(set(monitor_layers) | set(drafter)))
+    )
+    if vllm_config.parallel_config.pipeline_parallel_size > 1:
+        verify_supports_aux_hidden_states_over_pp(model, "activation_monitor")
+    model.set_aux_hidden_state_layers(layers)
+    idx = {layer: i for i, layer in enumerate(layers)}
+    return (
+        [idx[layer] for layer in monitor_layers],
+        None if drafter is None else [idx[layer] for layer in drafter],
+    )
 
 
 class ActivationMonitorRunner:
     def __init__(self, model: nn.Module, vllm_config: VllmConfig, device: torch.device):
         assert (cfg := vllm_config.activation_monitor_config) is not None
-        if not supports_eagle3(model):
-            raise ValueError(f"{type(model).__name__} does not expose aux states")
+        self.aux_indices, self.drafter_aux_indices = set_activation_monitor_aux_layers(
+            model, vllm_config
+        )
         hf = vllm_config.model_config.hf_text_config
         self.monitor = load_activation_monitor(
             cfg, hf.hidden_size, hf.num_hidden_layers, device
-        )
-        layers = self.monitor.aux_layers
-        drafter: list[int] | None = None
-        spec_cfg = vllm_config.speculative_config
-        if spec_cfg is not None and spec_cfg.uses_aux_hidden_states:
-            drafter = sorted(set(resolve_eagle3_aux_layers(model, spec_cfg)))
-            layers = tuple(sorted(set(layers) | set(drafter)))
-        model.set_aux_hidden_state_layers(layers)
-        idx = {layer: i for i, layer in enumerate(layers)}
-        self.aux_indices = [idx[layer] for layer in self.monitor.aux_layers]
-        self.drafter_aux_indices = (
-            None if drafter is None else [idx[layer] for layer in drafter]
         )
         self.scored_req_ids: set[str] = set()
 

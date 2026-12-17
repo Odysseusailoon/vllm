@@ -11,16 +11,22 @@ from torch import nn
 
 from vllm.config import ActivationMonitorConfig
 from vllm.model_executor.layers.activation_monitor import load_activation_monitor
-from vllm.model_executor.models.interfaces import SupportsEagle3
+from vllm.model_executor.models.interfaces import EagleModelMixin, SupportsEagle3
 from vllm.sampling_params import SamplingParams
-from vllm.v1.worker.gpu.activation_monitor import ActivationMonitorRunner
+from vllm.v1.worker.gpu.activation_monitor import (
+    ActivationMonitorRunner,
+    set_activation_monitor_aux_layers,
+)
 
 
-class _DummyEagle3Model(nn.Module, SupportsEagle3):
-    def __init__(self, drafter_layers: tuple[int, ...]) -> None:
+class _DummyEagle3Model(EagleModelMixin, nn.Module, SupportsEagle3):
+    def __init__(
+        self, drafter_layers: tuple[int, ...], supports_pp: bool = False
+    ) -> None:
         super().__init__()
         self.drafter_layers = drafter_layers
         self.configured_layers: tuple[int, ...] = ()
+        self.supports_aux_hidden_states_over_pp = supports_pp
 
     def set_aux_hidden_state_layers(self, layers: tuple[int, ...]) -> None:
         self.configured_layers = layers
@@ -57,7 +63,7 @@ def test_linear_probe_and_validation(tmp_path):
         load_activation_monitor(make_config(["layer.4.input"]), 8, 4, cpu)
 
 
-def test_shared_aux_hidden_states_with_drafter(tmp_path):
+def test_shared_aux_hidden_states_with_drafter_and_pp(tmp_path):
     w1, w4 = torch.randn(1, 8), torch.randn(1, 8)
     save_file({"layers.1.weight": w1, "layers.4.weight": w4}, str(tmp_path / "p.st"))
     spec = {
@@ -71,6 +77,7 @@ def test_shared_aux_hidden_states_with_drafter(tmp_path):
         model_config=SimpleNamespace(
             hf_text_config=SimpleNamespace(hidden_size=8, num_hidden_layers=8)
         ),
+        parallel_config=SimpleNamespace(pipeline_parallel_size=1),
         speculative_config=SimpleNamespace(
             uses_aux_hidden_states=True, draft_model_config=None
         ),
@@ -99,3 +106,10 @@ def test_shared_aux_hidden_states_with_drafter(tmp_path):
     vllm_cfg.speculative_config.uses_aux_hidden_states = False
     no_aux_runner = ActivationMonitorRunner(model, vllm_cfg, torch.device("cpu"))
     assert no_aux_runner.drafter_aux_hidden_states(aux) is None
+
+    vllm_cfg.parallel_config.pipeline_parallel_size = 2
+    with pytest.raises(ValueError, match="pipeline parallelism"):
+        set_activation_monitor_aux_layers(model, vllm_cfg)
+    pp_model = _DummyEagle3Model(drafter_layers=(6, 4, 2), supports_pp=True)
+    set_activation_monitor_aux_layers(pp_model, vllm_cfg)
+    assert pp_model.configured_layers == (1, 4)

@@ -561,9 +561,10 @@ class CompletionRequest(OpenAIBaseModel):
             and data.get("echo")
             and data.get("max_tokens") == 0
         ):
+            # Echo-only drops its internally sampled token; avoid a ghost score row.
             raise VLLMValidationError(
                 "`return_activation_scores` is not supported when `echo=True` "
-                "and `max_tokens=0`.",
+                "and `max_tokens=0` because no output tokens are generated.",
                 parameter="return_activation_scores",
             )
 
