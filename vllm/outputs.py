@@ -238,12 +238,10 @@ class RequestOutput:
                             completion.sampling_mask.token_ids.extend(
                                 next_completion.sampling_mask.token_ids
                             )
-                        if (scores := next_completion.activation_scores) is not None:
+                        if (s := next_completion.activation_scores) is not None:
                             prev = completion.activation_scores
                             completion.activation_scores = (
-                                scores
-                                if prev is None
-                                else np.concatenate([prev, scores])
+                                s if prev is None else np.concatenate([prev, s])
                             )
                         if next_completion.spec_decode_metrics is not None:
                             completion.spec_decode_metrics = (

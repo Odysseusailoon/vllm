@@ -179,10 +179,10 @@ class AsyncOutput(AsyncModelRunnerOutput):
                 self.sampling_mask_tensors = (
                     sampler_output.sampling_mask_tensors.to_cpu_nonblocking()
                 )
-            self.activation_scores_np: tuple[np.ndarray, np.ndarray] | None = None
+            self.activation_scores_cpu: ActivationScores | None = None
             if activation_scores is not None:
-                scores, cu_num_logits_np = activation_scores
-                self.activation_scores_np = (async_copy_to_np(scores), cu_num_logits_np)
+                s, cu = activation_scores
+                self.activation_scores_cpu = ActivationScores(async_copy_to_np(s), cu)
             self.prompt_logprobs_dict = {
                 k: v.to_cpu_nonblocking() if v is not None else None
                 for k, v in self.model_runner_output.prompt_logprobs_dict.items()
@@ -234,8 +234,7 @@ class AsyncOutput(AsyncModelRunnerOutput):
             self.model_runner_output.sampling_masks = (
                 self.sampling_mask_tensors.tolists(self.num_sampled_tokens_np)
             )
-        if s := self.activation_scores_np:
-            self.model_runner_output.activation_scores = ActivationScores(*s)
+        self.model_runner_output.activation_scores = self.activation_scores_cpu
 
         if self.num_nans is not None:
             self.model_runner_output.num_nans_in_logits = dict(

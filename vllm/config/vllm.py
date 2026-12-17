@@ -2588,42 +2588,19 @@ class VllmConfig:
             )
         self._verify_aux_output_compatibility()
         if am := self.activation_monitor_config:
-            if not current_platform.is_cuda_alike():
-                raise NotImplementedError("Monitors require CUDA or ROCm")
-            if self.parallel_config.pipeline_parallel_size > 1:
-                raise NotImplementedError("Monitors do not support PP yet")
-            if self.cache_config.kv_sharing_fast_prefill:
-                raise NotImplementedError("Monitors do not support fast prefill")
             mc, sc = self.model_config, self.speculative_config
-            if sc is not None and mc is sc.draft_model_config:
-                mc = sc.target_model_config
+            if (
+                not current_platform.is_cuda_alike()
+                or self.parallel_config.pipeline_parallel_size > 1
+                or self.cache_config.kv_sharing_fast_prefill
+                or (sc is not None and sc.enable_adaptive_verification)
+                or (sc is not None and sc.uses_aux_hidden_states)
+            ):
+                raise NotImplementedError("Unsupported config for activation monitor")
             if mc is not None:
-                am.verify_with_model_config(mc)
-            if sc is not None:
-                if sc.enable_adaptive_verification:
-                    raise NotImplementedError("Monitors reject adaptive verification")
-                from vllm.v1.worker.gpu.spec_decode.dflash.config import (
-                    DFlashSpeculatorConfig,
+                am.verify_with_model_config(
+                    sc.target_model_config if sc and mc is sc.draft_model_config else mc
                 )
-                from vllm.v1.worker.gpu.spec_decode.dspark.config import (
-                    DSparkSpeculatorConfig,
-                )
-                from vllm.v1.worker.gpu.spec_decode.eagle.config import (
-                    Eagle3SpeculatorConfig,
-                )
-
-                allowed = (
-                    DFlashSpeculatorConfig,
-                    DSparkSpeculatorConfig,
-                    Eagle3SpeculatorConfig,
-                )
-                if sc.speculator_config.uses_aux_hidden_states and (
-                    sc.custom_method is not None
-                    or type(sc.speculator_config) not in allowed
-                ):
-                    raise NotImplementedError(
-                        "Monitors only share aux states with DFlash, DSpark, or EAGLE-3"
-                    )
 
         # Hybrid KV cache manager (HMA) runtime rules:
         # - Explicit enable (--enable-hybrid-kv-cache-manager): error if runtime

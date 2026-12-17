@@ -308,10 +308,10 @@ class ActivationScores:
     cu_num_logits: np.ndarray
 
     def slice_request(self, req_idx: int, num_tokens: int) -> np.ndarray:
-        start = int(self.cu_num_logits[req_idx])
-        end = int(self.cu_num_logits[req_idx + 1])
-        rows = self.scores[start : start + num_tokens]
-        assert start + num_tokens <= end and len(rows) == num_tokens
+        s, e = int(self.cu_num_logits[req_idx]), int(self.cu_num_logits[req_idx + 1])
+        rows = self.scores[s : s + num_tokens]
+        assert s + num_tokens <= e and rows.ndim == 2
+        assert rows.shape[0] == num_tokens and rows.shape[1] > 0
         return rows
 
 

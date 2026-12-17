@@ -794,9 +794,7 @@ class EngineArgs:
     logging_config: LoggingConfig | None = None
     log_level: LogLevel | None = None
 
-    activation_monitor_config: ActivationMonitorConfig | None = get_field(
-        VllmConfig, "activation_monitor_config"
-    )
+    activation_monitor_config: ActivationMonitorConfig | None = None
     kv_transfer_config: KVTransferConfig | None = None
     kv_events_config: KVEventsConfig | None = None
 
@@ -907,10 +905,8 @@ class EngineArgs:
                 "enable_tower_connector_lora=True conflicts with enable_lora=False."
             )
 
-        if isinstance(self.activation_monitor_config, dict):
-            self.activation_monitor_config = ActivationMonitorConfig(
-                **self.activation_monitor_config
-            )
+        if isinstance(am := self.activation_monitor_config, dict):
+            self.activation_monitor_config = ActivationMonitorConfig(**am)
         # support `EngineArgs(compilation_config={...})`
         # without having to manually construct a
         # CompilationConfig object
