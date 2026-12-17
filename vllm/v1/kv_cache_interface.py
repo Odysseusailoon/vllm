@@ -677,6 +677,11 @@ class HiddenStateCacheSpec(MLAAttentionSpec):
     pass
 
 
+@dataclass(frozen=True, kw_only=True)
+class TokenStateCacheSpec(MLAAttentionSpec):
+    """Per-token probe state attached to a full-attention KV cache group."""
+
+
 @dataclass(frozen=True)
 class MambaSpec(MultiComponentSpec):
     shapes: tuple[tuple[int, ...], ...]

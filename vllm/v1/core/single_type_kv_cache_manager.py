@@ -31,6 +31,7 @@ from vllm.v1.kv_cache_interface import (
     MambaSpec,
     ManagerConfig,
     MLAAttentionSpec,
+    TokenStateCacheSpec,
     get_reusable_prefix_length,
     is_mamba_prefill_checkpoint_valid,
 )
@@ -227,6 +228,8 @@ class SingleTypeKVCacheManager(ABC):
         # Record newly allocated block ids only when worker-side zeroing will
         # consume them and this manager's blocks get zeroed.
         self._record_new_block_ids = needs_kv_cache_zeroing and self.zeroes_new_blocks
+        specs = kv_cache_group.kv_cache_specs.values()
+        self._has_token_state = any(isinstance(s, TokenStateCacheSpec) for s in specs)
         self.new_block_ids: list[int] = []
 
         # Mapping from request ID to blocks to track the blocks allocated
@@ -290,9 +293,16 @@ class SingleTypeKVCacheManager(ABC):
         # Full-block attention hits can share blocks written later in the same
         # step (reshape_and_cache runs before attention), but partial hits
         # trigger pre-forward CoW and require an already-materialized source.
-        return self._has_partial_local_hit(
-            new_computed_blocks, num_local_computed_tokens
-        ) and self.block_pool.is_block_unmaterialized(new_computed_blocks[-1])
+        return (
+            bool(new_computed_blocks)
+            and (
+                self._has_token_state
+                or self._has_partial_local_hit(
+                    new_computed_blocks, num_local_computed_tokens
+                )
+            )
+            and self.block_pool.is_block_unmaterialized(new_computed_blocks[-1])
+        )
 
     def get_num_blocks_to_allocate(
         self,

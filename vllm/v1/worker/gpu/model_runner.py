@@ -798,6 +798,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             draft_attn_layer_names = self.speculator.draft_attn_layer_names
             if self.speculator.speculative_config.prefill_context_kv_only:
                 no_attn_metadata_layer_names = draft_attn_layer_names
+        if (am := self.activation_monitor) and am.state_layer:
+            no_attn_metadata_layer_names = (
+                no_attn_metadata_layer_names | {am.state_layer.prefix}
+            )
         # Metadata builders select attention kernels that need JIT warmup.
         with self.jit_warmup_registry.activate():
             (
@@ -934,6 +938,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             cache for cache in kv_caches_dict.values() if cache.device == self.device
         ]
         self.model_state.initialize_kv_cache(self.kv_cache_config, self.block_tables)
+        if (am := self.activation_monitor) and am.state_layer:
+            am.state_layer.initialize(self.kv_cache_config, self.block_tables)
 
         if is_profiling:
             self.kv_connector = NO_OP_KV_CONNECTOR

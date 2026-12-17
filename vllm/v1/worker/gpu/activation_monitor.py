@@ -5,9 +5,14 @@ import torch
 from torch import nn
 
 from vllm.config import VllmConfig
-from vllm.model_executor.layers.activation_monitor import load_activation_monitor
+from vllm.model_executor.layers import activation_monitor as am_layers
+from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.model_executor.models.interfaces import supports_eagle3
 from vllm.sampling_params import SamplingParams
+from vllm.v1 import kv_cache_interface as kvi
+from vllm.v1.attention import backend as attn_backend
+from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
+from vllm.v1.worker.gpu.block_table import BlockTables
 from vllm.v1.worker.gpu.input_batch import InputBatch
 from vllm.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
     resolve_eagle3_aux_layers,
@@ -42,6 +47,51 @@ def set_activation_monitor_aux_layers(
     )
 
 
+class _TokenStateBackend(attn_backend.AttentionBackend):
+    @staticmethod
+    def get_name() -> str:
+        return "TOKEN_STATE"
+
+    @staticmethod
+    def get_impl_cls() -> type[attn_backend.AttentionImpl]:
+        return attn_backend.AttentionImpl
+
+    @staticmethod
+    def get_builder_cls() -> type[attn_backend.AttentionMetadataBuilder]:
+        return attn_backend.AttentionMetadataBuilder
+
+    @classmethod
+    def supports_batch_invariance(cls) -> bool:
+        return True
+
+
+class TokenStateCacheLayer(AttentionLayerBase):
+    def __init__(self, mem_size: int, prefix: str, cfg: VllmConfig) -> None:
+        self.mem_size, self.prefix, self.block_size = mem_size, prefix, 0
+        self.kv_cache = self.bt = self.slots = torch.tensor([])
+        sfc = cfg.compilation_config.static_forward_context
+        if prefix in sfc:
+            raise ValueError(f"Duplicate layer name: {prefix}")
+        sfc[prefix] = self
+
+    def get_attn_backend(self) -> type[attn_backend.AttentionBackend]:
+        return _TokenStateBackend
+
+    def get_kv_cache_config(
+        self, vllm_config: VllmConfig
+    ) -> kvi.KVCacheLayerConfig:
+        return FullAttentionManager.layer_config(kvi.TokenStateCacheSpec(
+            block_size=vllm_config.cache_config.block_size, num_kv_heads=1,
+            max_tp_shards=1, head_size=self.mem_size, dtype=torch.float32,
+        ))
+
+    def initialize(self, cfg: kvi.KVCacheConfig, tables: BlockTables) -> None:
+        gid = next(i for i, g in enumerate(cfg.kv_cache_groups)
+                   if self.prefix in g.kv_cache_specs)
+        self.bt, self.slots = tables.input_block_tables[gid], tables.slot_mappings[gid]
+        self.block_size = cfg.kv_cache_groups[gid].block_size
+
+
 class ActivationMonitorRunner:
     def __init__(self, model: nn.Module, vllm_config: VllmConfig, device: torch.device):
         assert (cfg := vllm_config.activation_monitor_config) is not None
@@ -49,10 +99,16 @@ class ActivationMonitorRunner:
             model, vllm_config
         )
         hf = vllm_config.model_config.hf_text_config
-        self.monitor = load_activation_monitor(
+        self.monitor = am_layers.load_activation_monitor(
             cfg, hf.hidden_size, hf.num_hidden_layers, device
         )
         self.scored_req_ids: set[str] = set()
+        self.state_layer = (
+            TokenStateCacheLayer(self.monitor.memory_size, name, vllm_config)
+            if isinstance(self.monitor, am_layers.MinGRUProbe)
+            and (name := cfg.state_layer_name)
+            else None
+        )
 
     def add_request(self, req_id: str, params: SamplingParams | None) -> None:
         if params and params.return_activation_scores:
@@ -72,7 +128,18 @@ class ActivationMonitorRunner:
         self, aux_hidden_states: list[torch.Tensor] | None, batch: InputBatch
     ) -> tuple[torch.Tensor, np.ndarray] | None:
         assert aux_hidden_states is not None
-        if not self.scored_req_ids or self.scored_req_ids.isdisjoint(batch.req_ids):
+        ids = self.scored_req_ids
+        want = bool(ids) and not ids.isdisjoint(batch.req_ids)
+        if isinstance(self.monitor, am_layers.MinGRUProbe) and self.state_layer:
+            st = self.state_layer
+            assert st.block_size > 0
+            out = self.monitor(
+                aux_hidden_states[self.aux_indices[0]][: batch.num_tokens],
+                st.kv_cache, st.bt, st.slots, batch.positions, batch.query_start_loc,
+                batch.num_reqs, st.block_size, batch.logits_indices if want else None,
+            )
+            return None if out is None else (out, batch.cu_num_logits_np)
+        if not want:
             return None
         taps = [aux_hidden_states[i][batch.logits_indices] for i in self.aux_indices]
         return self.monitor(taps), batch.cu_num_logits_np

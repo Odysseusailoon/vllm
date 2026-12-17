@@ -29,6 +29,7 @@ from vllm.v1.kv_cache_interface import (
     KVCacheLayout,
     KVCacheSpec,
     MambaSpec,
+    TokenStateCacheSpec,
     get_kv_quant_mode,
 )
 
@@ -445,7 +446,12 @@ def resolve_kv_cache_layout(
     }
     page_sizes = {spec.page_size_bytes for spec in kv_cache_specs}
     is_hybrid = any(isinstance(spec, MambaSpec) for spec in kv_cache_specs)
-    if len(dcp_sharding) > 1 and len(page_sizes) > 1 and not is_hybrid:
+    need_outer = len(dcp_sharding) > 1 or (
+        any(isinstance(s, TokenStateCacheSpec) for s in kv_cache_specs)
+        and not vllm_config.scheduler_config.disable_hybrid_kv_cache_manager
+        and len({lc.manager_config for lc in layer_configs}) > 1
+    )
+    if need_outer and len(page_sizes) > 1 and not is_hybrid:
         # Sharded target and replicated draft caches need independent groups.
         # Block-outer layouts can pack those groups without equalizing pages.
         # Targets with linear-attention layers (MambaSpec: Mamba, KDA, GDN) are
@@ -457,7 +463,7 @@ def resolve_kv_cache_layout(
         candidates = [layout for layout in candidates if layout.is_block_outermost]
         if not candidates:
             raise ValueError(
-                "DCP with a replicated draft and mixed KV page sizes requires "
+                "Mixed KV page sizes across groups require "
                 f"a block-outer KV cache layout; supported sets: {supported_layouts}."
             )
 

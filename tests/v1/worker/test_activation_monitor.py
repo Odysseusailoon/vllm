@@ -113,3 +113,120 @@ def test_shared_aux_hidden_states_with_drafter_and_pp(tmp_path):
     pp_model = _DummyEagle3Model(drafter_layers=(6, 4, 2), supports_pp=True)
     set_activation_monitor_aux_layers(pp_model, vllm_cfg)
     assert pp_model.configured_layers == (1, 4)
+
+
+def test_mingru_probe_planning_and_same_step_hit(tmp_path):
+    from torch.nn import functional as F
+
+    from vllm.platforms import current_platform
+    from vllm.v1 import kv_cache_interface as kvi
+    from vllm.v1.core import kv_cache_planning as kcp
+    from vllm.v1.core.block_pool import BlockPool
+    from vllm.v1.core.single_type_kv_cache_manager import (
+        FullAttentionManager, MambaManager, SlidingWindowManager,
+    )
+
+    torch.manual_seed(0)
+    h, f, m = 8, 4, 6
+    w = {
+        "input_norm.weight": torch.ones(h), "gru_norm.weight": torch.ones(f),
+        "feature.weight": torch.randn(f, h), "feature.bias": torch.randn(f),
+        "gate.weight": torch.randn(m, f),
+        "gate.bias": torch.tensor([0.0, 0.0, 0.0, -20.0, -20.0, -20.0]),
+        "candidate.weight": torch.randn(m, f), "candidate.bias": torch.randn(m),
+        "readout.weight": torch.randn(2, m), "readout.bias": torch.randn(2),
+    }
+    save_file(w, str(tmp_path / "mg.st"))
+    (tmp_path / "config.json").write_text(json.dumps({
+        "architecture": "mingru", "weights": "mg.st", "tap_ids": ["layer.1.input"],
+        "outputs": [{"name": f"s{i}", "score_type": "logit"} for i in range(2)],
+    }))
+    cfg = ActivationMonitorConfig(model=str(tmp_path))
+    assert (cfg.state_layer_name or "").startswith("activation_monitor.state.")
+    probe = load_activation_monitor(cfg, h, 4, torch.device("cpu"))
+    assert probe.memory_size == m
+    with pytest.raises(ValueError):
+        load_activation_monitor(cfg, h + 1, 4, torch.device("cpu"))
+
+    vcfg = SimpleNamespace(
+        model_config=SimpleNamespace(supports_kv_cache_grouping=False),
+        scheduler_config=SimpleNamespace(disable_hybrid_kv_cache_manager=False),
+        attention_config=SimpleNamespace(hisparse_config=None),
+        cache_config=SimpleNamespace(
+            get_resolved_kv_cache_layout=lambda: kvi.KVCacheLayout.BLNHC
+        ),
+    )
+    b = kcp.DefaultKVCacheConfigBuilder()
+    fs = kvi.AttentionSpec(
+        block_size=4, num_kv_heads=2, head_size=8, dtype=torch.bfloat16
+    )
+    flc = FullAttentionManager.layer_config(fs)
+    slc = FullAttentionManager.layer_config(kvi.TokenStateCacheSpec(
+        block_size=4, num_kv_heads=1, head_size=m, dtype=torch.float32
+    ))
+    swa = SlidingWindowManager.layer_config(fs, sliding_window=8)
+    mamba = MambaManager.layer_config(
+        kvi.MambaSpec(shapes=((4, 4),), dtypes=(torch.float32,), block_size=4)
+    )
+    def plan(cfgs):
+        return kcp.get_kv_cache_groups_from_builder(b, vcfg, cfgs)
+    g1, g2 = plan({"f": flc, "st": slc}), plan({"f": flc, "s": swa, "st": slc})
+    assert len(g1) == 1 and "st" in g1[0].kv_cache_specs
+    assert len(g2) == 2 and "st" in g2[0].kv_cache_specs
+    # PP: state layer lives only on the last stage after global grouping.
+    g_pp = plan({"f0": flc, "f1": flc, "st": slc})
+    assert "st" not in g_pp[0].for_layers(frozenset({"f0"})).kv_cache_specs
+    assert "st" in g_pp[0].for_layers(frozenset({"f1", "st"})).kv_cache_specs
+    with pytest.raises(ValueError):
+        plan({"s": swa, "st": slc})
+    with pytest.raises(NotImplementedError):
+        plan({"f": flc, "m": mamba, "st": slc})
+
+    pool = BlockPool(num_gpu_blocks=4, enable_caching=True, hash_block_size=4)
+    mgr = FullAttentionManager(
+        g1[0], block_pool=pool, enable_caching=True,
+        kv_cache_group_id=0, scheduler_block_size=4,
+    )
+    blk = pool.blocks[1]
+    pool._unmaterialized_block_ids.add(blk.block_id)
+    assert mgr.has_unmaterialized_hit([blk], 4)
+    pool.new_step_starts()
+    assert not mgr.has_unmaterialized_hit([blk], 4)
+
+    if not current_platform.is_cuda_alike():
+        return
+    dev = torch.device("cuda")
+    probe, x = probe.to(dev), torch.randn(6, h, device=dev)
+    wd = {k: v.to(dev) for k, v in w.items()}
+    u = F.rms_norm(
+        F.gelu(F.linear(
+            F.rms_norm(x, (h,), wd["input_norm.weight"], 1e-6),
+            wd["feature.weight"], wd["feature.bias"],
+        )),
+        (f,), wd["gru_norm.weight"], 1e-6,
+    )
+    g = F.linear(u, wd["gate.weight"], wd["gate.bias"])
+    c = F.linear(u, wd["candidate.weight"], wd["candidate.bias"])
+    st, hs = torch.zeros(m, device=dev), []
+    for t in range(6):
+        z = torch.sigmoid(g[t])
+        st = st + z * (torch.where(c[t] >= 0, c[t] + 0.5, torch.sigmoid(c[t])) - st)
+        hs.append(st)
+    exp = F.linear(torch.stack(hs), wd["readout.weight"], wd["readout.bias"])
+    cache = torch.zeros(4, 2, 4, m, device=dev, dtype=torch.float32)[:, :1]
+    bt = torch.tensor([[1, 2]], dtype=torch.int32, device=dev)
+    q1 = torch.tensor([0, 5], dtype=torch.int32, device=dev)
+    q2 = torch.tensor([0, 2], dtype=torch.int32, device=dev)
+    # Step 1 updates state without readout and writes a rejected draft at slot 8.
+    assert probe(
+        torch.cat([x[:4], torch.full((1, h), 9.0, device=dev)]),
+        cache, bt, torch.tensor([4, 5, 6, 7, 8], device=dev),
+        torch.arange(5, device=dev), q1, 1, 4, None,
+    ) is None
+    # Step 2 resumes from slot(3)=7 across blocks and overwrites slot 8.
+    out = probe(
+        x[4:], cache, bt, torch.tensor([8, 9], device=dev),
+        torch.tensor([4, 5], device=dev), q2, 1, 4, torch.arange(2, device=dev),
+    )
+    assert out is not None
+    torch.testing.assert_close(out, exp[4:], atol=1e-5, rtol=1e-5)
