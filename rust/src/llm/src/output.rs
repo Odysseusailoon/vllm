@@ -86,8 +86,6 @@ pub struct CollectedGenerateOutput {
     /// Listing of the request's auxiliary outputs in the object store, from
     /// the terminal output.
     pub aux_objects: Option<Vec<AuxObject>>,
-    /// Activation monitor scores `[num_tokens, num_outputs]` aligned with
-    /// `token_ids`, when requested.
     pub activation_scores: Option<WireNdArray>,
 }
 
@@ -220,8 +218,6 @@ pub struct GenerateOutput {
     /// Listing of the request's auxiliary outputs in the object store, when
     /// the engine writes them there. Set on the terminal output only.
     pub aux_objects: Option<Vec<AuxObject>>,
-    /// Activation monitor score rows aligned with `token_ids`, when requested.
-    /// Text decoding drops the rows of tokens cut off by a stop string.
     pub activation_scores: AuxOutputRows,
     /// Snapshot of engine lifecycle timestamps after this output.
     ///

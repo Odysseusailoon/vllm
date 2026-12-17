@@ -54,7 +54,6 @@ pub struct CollectedTextOutput {
     /// Listing of the request's auxiliary outputs in the object store, when
     /// the engine writes them there.
     pub aux_objects: Option<Vec<AuxObject>>,
-    /// Activation monitor scores aligned with `token_ids`, when requested.
     pub activation_scores: Option<WireNdArray>,
 }
 
@@ -71,7 +70,6 @@ impl<T: TextOutputStream> T {
             let mut prompt_token_id_logprobs = None;
             let mut prompt_token_ids: Arc<[u32]> = Arc::from([]);
             let mut collected: Option<CollectedTextOutput> = None;
-            // Joined once at the end rather than recopied on every delta.
             let mut activation_scores = vllm_llm::AuxOutputRows::default();
 
             while let Some(event) = stream.next().await.transpose()? {

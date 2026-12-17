@@ -252,8 +252,6 @@ pub struct ChatCompletionRequest {
     /// Skip the first N prompt tokens from the returned routed-expert rows.
     pub routed_experts_prompt_start: Option<u32>,
 
-    /// Return activation monitor scores for each generated token. Python types
-    /// this `bool`, so an explicit `null` is rejected.
     #[serde(default)]
     pub return_activation_scores: bool,
 
@@ -408,7 +406,6 @@ pub(super) struct ChatCompletionChoice {
     pub finish_reason: Option<String>,
     pub stop_reason: Option<Value>,
     pub token_ids: Option<Vec<u32>>,
-    /// `[num_tokens][num_outputs]` activation monitor scores, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activation_scores: Option<Vec<Vec<f32>>>,
     /// The request's routed-expert rows as a base64 NumPy `.npy`, when
@@ -502,7 +499,6 @@ pub(super) struct ChatCompletionStreamChoice {
     pub finish_reason: Option<String>,
     pub stop_reason: Option<Value>,
     pub token_ids: Option<Vec<u32>>,
-    /// Activation monitor scores of this chunk's tokens, when requested.
     pub activation_scores: Option<Vec<Vec<f32>>>,
     /// Set on the final chunk only; covers the whole output.
     pub weight_versions: Option<Vec<WeightVersionSpan>>,

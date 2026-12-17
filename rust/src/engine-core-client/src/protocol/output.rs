@@ -160,8 +160,6 @@ pub struct EngineCoreOutput {
     /// output when `AuxOutputConfig.object_key_prefix` is set.
     #[serde(default)]
     pub aux_objects: Option<Vec<AuxObject>>,
-    /// Activation monitor scores `[num_new_tokens, num_outputs]` aligned with
-    /// `new_token_ids`, when the request set `return_activation_scores`.
     #[serde(default)]
     pub new_activation_scores: Option<Box<WireNdArray>>,
 }
@@ -789,8 +787,6 @@ mod tests {
             cu_num_generated_tokens: None,
             cu_num_generated_tokens_tensor: None,
         };
-        // The token's 16 activation scores, 16 * 4 bytes, go in an auxiliary
-        // frame too.
         let scores = WireNdArray::from_f32(vec![1, 16], vec![0.5; 16]).unwrap();
         let outputs = EngineCoreOutputs::RequestBatch(RequestBatchOutputs {
             engine_index: 1,

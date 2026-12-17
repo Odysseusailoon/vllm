@@ -40,12 +40,7 @@ pub enum Error {
     /// The request's multimodal inputs are malformed.
     #[error("invalid multimodal input: {message}")]
     InvalidMultimodalInput { message: String },
-    /// The request asks for activation scores, but the engine runs no
-    /// activation monitor.
-    #[error(
-        "return_activation_scores requires the server to be started with \
-         --activation-monitor-config"
-    )]
+    #[error("return_activation_scores requires --activation-monitor-config")]
     ActivationMonitorMissing,
     /// The request uses a field this implementation does not carry out.
     #[error("`{field}` is not supported")]

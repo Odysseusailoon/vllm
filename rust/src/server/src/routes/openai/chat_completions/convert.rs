@@ -71,7 +71,6 @@ pub(super) struct ResponseOptions {
     pub return_weight_versions: bool,
     /// Whether the request forces one named function tool.
     pub is_named_tool_choice: bool,
-    /// Whether the caller asked for activation monitor scores.
     pub return_activation_scores: bool,
 }
 

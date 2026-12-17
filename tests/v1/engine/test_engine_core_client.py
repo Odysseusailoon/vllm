@@ -1561,7 +1561,9 @@ def test_engine_core_proc_instantiation_cuda_empty(monkeypatch: pytest.MonkeyPat
         engine_core_proc.shutdown()
 
 
-def _ready_response_with_weight_transfer(weight_transfer_config):
+def _ready_response_with_weight_transfer(
+    weight_transfer_config, activation_monitor_config=None
+):
     """Build a ready response against a mock executor."""
     from vllm.v1.engine.core import EngineCoreProc
 
@@ -1572,6 +1574,7 @@ def _ready_response_with_weight_transfer(weight_transfer_config):
     proc.model_executor = executor
     proc.vllm_config = MagicMock()
     proc.vllm_config.weight_transfer_config = weight_transfer_config
+    proc.vllm_config.activation_monitor_config = activation_monitor_config
     proc.vllm_config.lora_config = None
     proc.vllm_config.model_config.enable_sleep_mode = False
     proc.scheduler = MagicMock()
@@ -1600,34 +1603,10 @@ def test_ready_response_queries_executor_with_weight_transfer():
 
 
 def test_ready_response_supports_activation_scores():
-    import msgspec
-
-    resp = EngineCoreReadyResponse(
-        max_model_len=8192,
-        num_gpu_blocks=100,
-        block_size=16,
-        dp_stats_address=None,
-        dtype="bfloat16",
-        vllm_version="test",
-        world_size=1,
-        data_parallel_size=1,
-        tensor_parallel_size=1,
-        pipeline_parallel_size=1,
-        decode_context_parallel_size=1,
-        data_parallel_rank=0,
-        max_num_seqs=256,
-        max_num_batched_tokens=8192,
-        instance_id="test",
-        supports_lora=False,
-        max_loras=0,
-        supports_activation_scores=True,
-    )
-    fields = msgspec.msgpack.decode(msgspec.msgpack.encode(resp))
-    assert fields.pop("supports_activation_scores") is True
-    legacy = msgspec.msgpack.decode(
-        msgspec.msgpack.encode(fields), type=EngineCoreReadyResponse
-    )
-    assert legacy.supports_activation_scores is False
+    assert not _ready_response_with_weight_transfer(None)[0].supports_activation_scores
+    assert _ready_response_with_weight_transfer(None, object())[
+        0
+    ].supports_activation_scores
 
 
 def test_apply_ready_response_retains_kv_event_sources():

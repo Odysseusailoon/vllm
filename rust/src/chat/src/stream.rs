@@ -40,7 +40,6 @@ pub struct CollectedAssistantMessage {
     pub weight_versions: Option<Vec<WeightVersionSpan>>,
     /// Routed-expert rows for the whole request, when the engine returned any.
     pub routed_experts: Option<WireNdArray>,
-    /// Activation monitor scores aligned with `token_ids`, when requested.
     pub activation_scores: Option<WireNdArray>,
 }
 

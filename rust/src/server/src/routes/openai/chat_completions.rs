@@ -235,7 +235,6 @@ async fn collect_chat_completion(
         return_tokens_as_token_ids,
         return_weight_versions,
         is_named_tool_choice,
-        // Ignored: the engine returns rows only when the request asked.
         return_activation_scores: _,
     }: ResponseOptions,
 ) -> Result<ChatCompletionResponse, ApiError> {
@@ -461,11 +460,11 @@ async fn chat_completion_chunk_stream(
         }};
     }
 
-    // If the client requested logprobs, token_ids or activation scores, we need
-    // to buffer chunks until we receive the separate `LogprobsDelta` event, so
-    // that we can emit one combined chunk with both the semantic delta and its
-    // per-update metadata. Continuous usage also buffers so the token count
-    // from `LogprobsDelta` can be attached to the matching semantic chunk.
+    // If the client requested logprobs or token_ids, we need to buffer chunks until
+    // we receive the separate `LogprobsDelta` event, so that we can emit one
+    // combined chunk with both the semantic delta and its per-update metadata.
+    // Continuous usage also buffers so the token count from `LogprobsDelta` can
+    // be attached to the matching semantic chunk.
     let mut pending_chunk = (requested_logprobs
         || return_token_ids
         || return_activation_scores
@@ -749,7 +748,6 @@ struct PendingChatChunk {
     logprobs: Option<ChatLogProbs>,
     /// Per-update output token IDs for the same decoded update.
     token_ids: Option<Vec<u32>>,
-    /// Activation monitor scores for the same decoded update.
     activation_scores: Option<Vec<Vec<f32>>>,
 }
 
