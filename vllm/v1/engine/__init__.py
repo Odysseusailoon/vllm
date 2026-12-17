@@ -183,6 +183,8 @@ class EngineCoreReadyResponse:
     # VllmConfig (the Rust frontend). False under --kv-sharing-fast-prefill,
     # which skips prompt tokens in some layers.
     supports_prompt_logprobs: bool = True
+    # Whether the engine returns activation scores (for the Rust frontend).
+    supports_activation_scores: bool = False
     # Whether a disaggregated consumer accepts placeholder metadata without
     # embedding tensors.
     allow_missing_mm_embeddings: bool = False

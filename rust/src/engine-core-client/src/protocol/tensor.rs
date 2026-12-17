@@ -221,6 +221,13 @@ pub enum ArrayRowsError {
     RowSizeOverflow { shape: Vec<usize> },
     #[error("array data is an unresolved auxiliary frame")]
     UnresolvedAuxFrame,
+    #[error("array data has {len} bytes, which does not match shape {shape:?}")]
+    DataLength { len: usize, shape: Vec<usize> },
+    #[error("expected a float32 matrix, got {dtype:?} {shape:?}")]
+    NotF32Matrix {
+        dtype: NumpyDtype,
+        shape: Vec<usize>,
+    },
     #[error(
         "cannot concatenate {dtype:?} {shape:?} rows onto {first_dtype:?} {first_shape:?} rows"
     )]
@@ -321,6 +328,36 @@ impl WireNdArray {
         };
         let bytes = self.data.as_raw_view()?;
         Some(bytes.chunks_exact(4).map(|c| decode(c.try_into().unwrap())).collect())
+    }
+}
+
+impl WireNdArray {
+    /// Decode a 2-D float32 array with at least one column into rows.
+    pub fn f32_rows(&self) -> Result<Vec<Vec<f32>>, ArrayRowsError> {
+        let is_matrix = matches!(self.shape[..], [_, num_cols] if num_cols > 0);
+        if self.dtype.scalar != TensorDtype::F32 || !is_matrix {
+            return Err(ArrayRowsError::NotF32Matrix {
+                dtype: self.dtype,
+                shape: self.shape.clone(),
+            });
+        }
+        let row_bytes = self.row_bytes()?;
+        let bytes = self.raw_bytes()?;
+        if self.shape[0].checked_mul(row_bytes) != Some(bytes.len()) {
+            return Err(ArrayRowsError::DataLength {
+                len: bytes.len(),
+                shape: self.shape.clone(),
+            });
+        }
+        let decode = match self.dtype.endianness {
+            Endianness::Little => f32::from_le_bytes,
+            Endianness::Big => f32::from_be_bytes,
+            Endianness::Native => f32::from_ne_bytes,
+        };
+        Ok(bytes
+            .chunks_exact(row_bytes)
+            .map(|row| row.chunks_exact(4).map(|value| decode(value.try_into().unwrap())).collect())
+            .collect())
     }
 }
 
@@ -483,6 +520,15 @@ mod tests {
         let mut unresolved = rows(&[1]);
         unresolved.data = WireArrayData::AuxIndex(1);
         assert!(WireNdArray::concat_rows([unresolved]).is_err());
+    }
+
+    #[test]
+    fn f32_rows_decode_whole_float32_rows() {
+        let le = [0.25_f32, 0.3, -1.5, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let array = WireNdArray::from_raw(NumpyDtype::little(TensorDtype::F32), vec![2, 2], le);
+        assert_eq!(array.f32_rows(), Ok(vec![vec![0.25, 0.3], vec![-1.5, 2.0]]));
+        let bad = WireNdArray::from_raw(TensorDtype::F32, vec![2, 2], vec![0; 12]);
+        assert!(matches!(bad.f32_rows(), Err(ArrayRowsError::DataLength { .. })));
     }
 
     #[test]
