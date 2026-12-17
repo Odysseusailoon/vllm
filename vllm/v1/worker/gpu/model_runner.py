@@ -1102,8 +1102,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.speculator.prepare_watermarking(
                     self.sampler, input_batch.idx_mapping
                 )
-            if self.activation_monitor is not None:
-                aux_hidden_states = None
+            if (am := self.activation_monitor) is not None:
+                aux_hidden_states = am.drafter_aux_hidden_states(aux_hidden_states)
             with self.draft_context():
                 self.speculator.propose(
                     input_batch=input_batch,
@@ -2446,7 +2446,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         activation_scores = None
         if (am := self.activation_monitor) is not None:
             activation_scores = am.score(aux_hidden_states, input_batch)
-            aux_hidden_states = None
+            aux_hidden_states = am.drafter_aux_hidden_states(aux_hidden_states)
 
         if self.pp_handler is not None:
             # Broadcast to non-last PP ranks (handles spec decode multi-token).

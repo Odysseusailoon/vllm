@@ -2594,7 +2594,6 @@ class VllmConfig:
                 or self.parallel_config.pipeline_parallel_size > 1
                 or self.cache_config.kv_sharing_fast_prefill
                 or (sc is not None and sc.enable_adaptive_verification)
-                or (sc is not None and sc.uses_aux_hidden_states)
             ):
                 raise NotImplementedError("Unsupported config for activation monitor")
             if mc is not None:
