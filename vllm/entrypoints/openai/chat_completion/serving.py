@@ -749,6 +749,8 @@ class OpenAIServingChat(GenerateBaseServing):
                     # wasn't ready to send a token, then
                     #   get the next token without streaming a chunk
                     hide_stream_metadata = processor.hide_metadata
+                    scores = None if hide_stream_metadata else output.activation_scores
+                    activation_scores = None if scores is None else scores.tolist()
                     if hide_stream_metadata:
                         logprobs = None
 
@@ -759,6 +761,7 @@ class OpenAIServingChat(GenerateBaseServing):
                         if (
                             output.finish_reason is None
                             and logprobs is None
+                            and activation_scores is None
                             and (not request.return_token_ids or hide_stream_metadata)
                         ):
                             continue
@@ -828,6 +831,8 @@ class OpenAIServingChat(GenerateBaseServing):
                         )
 
                         finish_reason_sent[i] = True
+                    if activation_scores is not None:
+                        choice_data.activation_scores = activation_scores
 
                     chunk = ChatCompletionStreamResponse(
                         id=request_id,
@@ -1093,6 +1098,8 @@ class OpenAIServingChat(GenerateBaseServing):
                     output.weight_versions if request.return_weight_versions else None
                 ),
             )
+            if not suppress_metadata and output.activation_scores is not None:
+                choice_data.activation_scores = output.activation_scores.tolist()
 
             choices.append(choice_data)
 

@@ -82,6 +82,11 @@ def validate_beam_search_request(data: dict) -> None:
             "`prompt_logprobs` is not supported with beam search.",
             parameter="prompt_logprobs",
         )
+    if data.get("return_activation_scores"):
+        raise VLLMValidationError(
+            "`return_activation_scores` is not supported with beam search.",
+            parameter="return_activation_scores",
+        )
 
 
 def resolve_return_mm_kwargs_alias(data: Any) -> Any:
