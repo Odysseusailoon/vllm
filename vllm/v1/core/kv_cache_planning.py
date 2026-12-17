@@ -48,6 +48,7 @@ from vllm.v1.kv_cache_interface import (
     KVCacheTensor,
     MambaSpec,
     MLAAttentionSpec,
+    TokenStateCacheSpec,
     compute_layout_strides,
 )
 
@@ -1023,7 +1024,30 @@ def get_kv_cache_groups_from_builder(
     Core checks every grouping, whether it comes from the default grouping, a
     model's `SupportsKVCacheGrouping` or a platform builder.
     """
-    groups = builder.get_kv_cache_groups(vllm_config, layer_configs)
+    lc = layer_configs
+    ts = {k: v for k, v in lc.items() if isinstance(v.spec, TokenStateCacheSpec)}
+    groups = builder.get_kv_cache_groups(
+        vllm_config, {k: v for k, v in lc.items() if k not in ts} if ts else lc
+    )
+    if ts:
+        groups = list(groups)
+        specs = (s for g in groups for s in g.kv_cache_specs.values())
+        if any(isinstance(s, MambaSpec) for s in specs):
+            raise NotImplementedError("Stateful monitor does not support Mamba")
+        for i, g in enumerate(groups):
+            if (
+                g.manager_cls is FullAttentionManager
+                and not g.host_resident and g.enable_kv_transfer
+            ):
+                bs, dcp = g.block_size, g.dcp_sharded
+                extra = {
+                    k: replace(v.spec, block_size=bs, dcp_sharded=dcp)
+                    for k, v in ts.items()
+                }
+                groups[i] = replace(g, kv_cache_specs={**g.kv_cache_specs, **extra})
+                break
+        else:
+            raise ValueError("Stateful monitor requires a full-attention group")
     _check_exact_partition(groups, layer_configs)
     return groups
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import hashlib
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,7 +22,8 @@ class ProbeSpec(msgspec.Struct, frozen=True, kw_only=True):
     weights: str
     tap_ids: tuple[str, ...]
     outputs: tuple[ProbeOutput, ...]
-    architecture: Literal["linear"] = "linear"
+    architecture: Literal["linear", "mingru"] = "linear"
+    norm_eps: float = 1e-6
 
     def tap_layers(self, num_hidden_layers: int) -> tuple[int, ...]:
         layers: list[int] = []
@@ -43,14 +45,25 @@ class ActivationMonitorConfig:
     """Local probe directory containing `config.json` and safetensors weights."""
 
     def __post_init__(self) -> None:
-        raw = (Path(self.model).expanduser() / "config.json").read_bytes()
+        root = Path(self.model).expanduser()
+        raw = (root / "config.json").read_bytes()
         self._spec = msgspec.json.decode(raw, type=ProbeSpec)
         if not self._spec.outputs:
             raise ValueError("Activation monitor needs at least one output")
+        self._state_layer_name: str | None = None
+        if self._spec.architecture == "mingru":
+            if len(self._spec.tap_ids) != 1 or self._spec.norm_eps <= 0:
+                raise ValueError("minGRU probe needs one tap and positive norm_eps")
+            h = hashlib.sha256(raw + b"\0" + (root / self._spec.weights).read_bytes())
+            self._state_layer_name = f"activation_monitor.state.{h.hexdigest()[:16]}"
 
     @property
     def spec(self) -> ProbeSpec:
         return self._spec
+
+    @property
+    def state_layer_name(self) -> str | None:
+        return self._state_layer_name
 
     def verify_with_model_config(self, model_config: Any) -> None:
         self._spec.tap_layers(model_config.hf_text_config.num_hidden_layers)

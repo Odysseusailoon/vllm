@@ -2601,6 +2601,15 @@ class VllmConfig:
                 raise NotImplementedError(
                     "Activation monitors do not support enable_adaptive_verification"
                 )
+            pc = self.parallel_config
+            if am.state_layer_name and (
+                self.kv_transfer_config is not None
+                or pc.decode_context_parallel_size > 1
+                or pc.prefill_context_parallel_size > 1
+            ):
+                raise NotImplementedError(
+                    "Stateful activation monitors do not support CP or KV transfer"
+                )
             if mc is not None:
                 # Drafter VllmConfigs use draft_model_config; monitors tap the target.
                 am.verify_with_model_config(
